@@ -37,6 +37,34 @@ function folderSection(group: SidebarProjectSnapshot) {
   return group.archived ? "archived" : group.pinned ? "pinned" : "open";
 }
 
+export const SidebarFolderStatusDot = memo(function SidebarFolderStatusDot({
+  hiddenThreads,
+}: {
+  hiddenThreads: readonly EnvironmentThreadShell[];
+}) {
+  const m = useMessages();
+  const localLastVisitedAtById = useUiStateStore((state) => state.threadLastVisitedAtById);
+  const hasHiddenThreads = hiddenThreads.length > 0;
+  const dot = hasHiddenThreads
+    ? resolveSidebarFolderDot(
+        hiddenThreads.map((thread) => ({
+          ...thread,
+          lastVisitedAt: resolveThreadLastVisitedAt(
+            thread.lastVisitedAt,
+            localLastVisitedAtById[
+              scopedThreadKey(scopeThreadRef(thread.environmentId, thread.id))
+            ],
+          ),
+        })),
+      )
+    : null;
+  return dot ? (
+    <span className={cn("size-1.5 shrink-0 rounded-full", FOLDER_DOT_CLASS_NAME[dot])}>
+      <span className="sr-only">{m(FOLDER_DOT_LABEL[dot])}</span>
+    </span>
+  ) : null;
+});
+
 /** The folder's sidebar tree row; its thread rows name it as their parent. */
 export function sidebarFolderRowId(projectKey: string) {
   return `folder:${projectKey}`;
@@ -63,7 +91,6 @@ export const SidebarProjectFolderHeader = memo(function SidebarProjectFolderHead
   ) => void;
 }) {
   const gt = useGT();
-  const m = useMessages();
   const { group, collapsed, hiddenThreads } = props;
   const [dragOver, setDragOver] = useState(false);
   const [cutOffName, setCutOffName] = useState<string | null>(null);
@@ -74,21 +101,6 @@ export const SidebarProjectFolderHeader = memo(function SidebarProjectFolderHead
     folderSection(props.draggedProject) === folderSection(group);
   if (dragOver && !canDrop) setDragOver(false);
   const rowId = sidebarFolderRowId(group.projectKey);
-  const localLastVisitedAtById = useUiStateStore((state) => state.threadLastVisitedAtById);
-  const hasHiddenThreads = hiddenThreads.length > 0;
-  const dot = hasHiddenThreads
-    ? resolveSidebarFolderDot(
-        hiddenThreads.map((thread) => ({
-          ...thread,
-          lastVisitedAt: resolveThreadLastVisitedAt(
-            thread.lastVisitedAt,
-            localLastVisitedAtById[
-              scopedThreadKey(scopeThreadRef(thread.environmentId, thread.id))
-            ],
-          ),
-        })),
-      )
-    : null;
   const hasCount = collapsed && hiddenThreads.length > 0;
   return (
     <li
@@ -170,11 +182,7 @@ export const SidebarProjectFolderHeader = memo(function SidebarProjectFolderHead
             className="size-3 shrink-0 text-sidebar-muted-foreground"
           />
         ) : null}
-        {dot ? (
-          <span className={cn("size-1.5 shrink-0 rounded-full", FOLDER_DOT_CLASS_NAME[dot])}>
-            <span className="sr-only">{m(FOLDER_DOT_LABEL[dot])}</span>
-          </span>
-        ) : null}
+        <SidebarFolderStatusDot hiddenThreads={hiddenThreads} />
         {/* Widens to the new-thread button while it shows; empty, it also gives back its flex gap. */}
         <span
           className={cn(

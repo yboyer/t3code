@@ -446,6 +446,7 @@ export function applyServerSettingsPatch(
     backgroundActivityProfile,
     backgroundActivity,
     worktreeCleanup: worktreeCleanupPatch,
+    sidebarWorktreeNames: sidebarWorktreeNamesPatch,
     // Merged per entry below; its `null` removals must not reach deepMerge.
     usageLimitSources: usageLimitSourcesPatch,
     textGenerators: textGeneratorsPatch,
@@ -691,6 +692,14 @@ export function applyServerSettingsPatch(
       : {}),
     ...(patch.defaultProjectScripts !== undefined
       ? { defaultProjectScripts: patch.defaultProjectScripts }
+      : {}),
+    ...(sidebarWorktreeNamesPatch !== undefined
+      ? {
+          sidebarWorktreeNames: mergeSettingsEntries(
+            current.sidebarWorktreeNames,
+            sidebarWorktreeNamesPatch,
+          ),
+        }
       : {}),
     ...(usageLimitSourcesPatch !== undefined
       ? {
