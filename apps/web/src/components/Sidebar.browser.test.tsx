@@ -38,7 +38,12 @@ import { DraftId, useComposerDraftStore } from "../composerDraftStore";
 import { makeThreadFixture } from "../test-fixtures";
 import { useHandleNewThread } from "../hooks/useHandleNewThread";
 import { useNowMinute } from "../hooks/useNowMinute";
-import { __setClientSettingsForTests, getClientSettings } from "../hooks/useSettings";
+import {
+  __resetClientSettingsPersistenceForTests,
+  __setClientSettingsForTests,
+  ensureClientSettingsHydrated,
+  getClientSettings,
+} from "../hooks/useSettings";
 import { useThreadRouteTarget } from "../hooks/useThreadRouteTarget";
 import { I18nProvider } from "../i18n/I18nProvider";
 import {
@@ -59,6 +64,7 @@ import type { Project } from "../types";
 import Sidebar from "./Sidebar";
 import { THREAD_JUMP_HINT_SHOW_DELAY_MS } from "./Sidebar.logic";
 import { SortableThreadRow } from "./sidebar/SidebarThreadRow";
+import { SidebarWorktreeFolderHeader } from "./sidebar/SidebarWorktreeFolderHeader";
 import { SidebarProvider } from "./ui/sidebar";
 
 vi.mock(import("../state/olderSettledShelf"), async (original) => {
@@ -109,6 +115,64 @@ function project(id: string): Project {
     scripts: [],
   };
 }
+
+it("keeps a remote worktree rename on this client without a settings session", async () => {
+  using stack = new DisposableStack();
+  const previousSettings = getClientSettings();
+  const storageKey = "t3code:client-settings:v1";
+  const previousStorage = localStorage.getItem(storageKey);
+  stack.defer(() => {
+    if (previousStorage === null) localStorage.removeItem(storageKey);
+    else localStorage.setItem(storageKey, previousStorage);
+    __resetClientSettingsPersistenceForTests();
+    __setClientSettingsForTests(previousSettings);
+  });
+  __setClientSettingsForTests(DEFAULT_CLIENT_SETTINGS);
+  const worktrees = (
+    <ul>
+      {["hosted", "local"].map((id) => (
+        <SidebarWorktreeFolderHeader
+          key={id}
+          rowId={id}
+          folderRow="project"
+          environmentId={EnvironmentId.make(id)}
+          branch="feature"
+          worktreePath="/worktrees/feature"
+          collapsed={false}
+          hiddenThreads={[]}
+          onToggle={() => {}}
+          onNewThread={() => {}}
+        />
+      ))}
+    </ul>
+  );
+  await using screen = await render(worktrees);
+  await userEvent.click(screen.getByRole("button", { name: "feature", exact: true }).first());
+  await userEvent.keyboard("{F2}");
+  const name = screen.getByRole("textbox", { name: "Name" });
+  await name.fill("Hosted work");
+  await userEvent.keyboard("{Enter}");
+  await expect
+    .element(screen.getByRole("button", { name: "Hosted work", exact: true }))
+    .toBeVisible();
+  await screen.unmount();
+
+  __resetClientSettingsPersistenceForTests();
+  await ensureClientSettingsHydrated();
+  await using reopened = await render(worktrees);
+  const renamed = reopened.getByRole("button", { name: "Hosted work", exact: true });
+  await expect.element(renamed).toBeVisible();
+  expect(reopened.getByRole("button", { name: "feature", exact: true }).elements()).toHaveLength(1);
+
+  await userEvent.click(renamed);
+  await userEvent.keyboard("{F2}");
+  await reopened.getByRole("textbox", { name: "Name" }).fill("");
+  await userEvent.keyboard("{Enter}");
+  await expect
+    .element(reopened.getByRole("button", { name: "feature", exact: true }).nth(1))
+    .toBeVisible();
+  expect(reopened.getByRole("button", { name: "feature", exact: true }).elements()).toHaveLength(2);
+});
 
 describe("sidebar header new thread", () => {
   it.each([
