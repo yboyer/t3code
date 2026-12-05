@@ -297,6 +297,7 @@ import {
   useDraftTerminalLabels,
   useSidebarDrafts,
 } from "./sidebar/SidebarDraftBlock";
+import { SidebarWorktreeFolderHeader } from "./sidebar/SidebarWorktreeFolderHeader";
 import {
   SidebarProjectFolderHeader,
   sidebarFolderRowId,
@@ -367,6 +368,26 @@ export const sidebarProviderEntriesAtom = Atom.make((get) => {
 const EMPTY_PROVIDER_ENTRIES: ReadonlyMap<string, SidebarProviderEntry> = new Map();
 const EMPTY_THREADS: readonly EnvironmentThreadShell[] = [];
 const EMPTY_DRAFT_IDS: readonly DraftId[] = [];
+
+function sidebarWorktreeKey(thread: EnvironmentThreadShell) {
+  return thread.branch && thread.worktreePath
+    ? JSON.stringify([thread.environmentId, thread.worktreePath])
+    : null;
+}
+
+function groupFolderThreadsByWorktree(threads: readonly EnvironmentThreadShell[]) {
+  const groups = new Map<string | null, EnvironmentThreadShell[]>([[null, []]]);
+  for (const thread of threads) {
+    const key = sidebarWorktreeKey(thread);
+    const group = groups.get(key);
+    if (group) {
+      group.push(thread);
+    } else {
+      groups.set(key, [thread]);
+    }
+  }
+  return groups;
+}
 
 const REVEAL_ROW_CLASS_NAME =
   "flex h-9 w-full cursor-pointer items-center gap-2.5 rounded-md px-2.5 text-left text-sm text-sidebar-muted-foreground hover:bg-sidebar-row-hover hover:text-sidebar-foreground aria-disabled:cursor-default";
@@ -564,17 +585,45 @@ function useSidebarThreads(input: {
           const tail = folder.threads.slice(previewCount);
           const hidden = tail.filter((thread) => threadShellKey(thread) !== routeRowThreadKey);
           const listsAll = showAll || hidden.length === 0;
+          const previewThreads = new Set([
+            ...folder.threads.slice(0, previewCount),
+            ...routeThreadOnly(tail, routeRowThreadKey),
+          ]);
+          const worktrees = groupFolderThreadsByWorktree(folder.threads);
+          const folderRow = sidebarFolderRowId(folder.group.projectKey);
+          const worktreeGroups = Array.from(worktrees)
+            .sort(([leftKey, left], [rightKey, right]) =>
+              (leftKey === null ? "" : (left[0]?.environmentId ?? "")).localeCompare(
+                rightKey === null ? "" : (right[0]?.environmentId ?? ""),
+              ),
+            )
+            .map(([key, members]) => {
+              const rowId = key === null ? null : `${folderRow}:worktree:${key}`;
+              const collapsed = rowId !== null && projectExpandedById[rowId] === false;
+              const preview = members.filter((thread) => previewThreads.has(thread));
+              const threads = listsAll ? members : preview;
+              return {
+                rowId,
+                thread: threads[0],
+                threads: collapsed ? routeThreadOnly(threads, routeRowThreadKey) : threads,
+                hiddenThreads: collapsed
+                  ? members.filter((thread) => threadShellKey(thread) !== routeRowThreadKey)
+                  : EMPTY_THREADS,
+                revealCount: collapsed
+                  ? Number(preview.length === 0)
+                  : members.length - preview.length,
+                collapsed,
+              };
+            });
+          const revealCount = worktreeGroups.reduce((count, group) => count + group.revealCount, 0);
           return {
             group: folder.group,
             collapsed,
-            threads: listsAll
-              ? folder.threads
-              : [
-                  ...folder.threads.slice(0, previewCount),
-                  ...routeThreadOnly(tail, routeRowThreadKey),
-                ],
+            worktreeGroups,
+            threads: worktreeGroups.flatMap((group) => group.threads),
             hiddenThreads: listsAll ? EMPTY_THREADS : hidden,
-            canShowLess: showAll && hidden.length > 0,
+            revealCount,
+            canShowLess: showAll && revealCount > 0,
           };
         });
   const orderedThreads = [
@@ -622,6 +671,8 @@ function useSidebarThreads(input: {
     workingShelfExpanded,
     toggleWorkingShelf: () => setWorkingShelfExpanded((value) => !value),
     projectFolders,
+    toggleWorktreeFolder: (rowId: string) =>
+      setProjectExpanded(rowId, projectExpandedById[rowId] === false),
     toggleProjectFolder: (group: SidebarProjectSnapshot) => {
       const keys = sidebarFolderExpansionKeys(group);
       setProjectExpanded(keys, !resolveProjectExpanded(projectExpandedById, keys));
@@ -1383,6 +1434,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     workingShelfExpanded,
     toggleWorkingShelf,
     projectFolders,
+    toggleWorktreeFolder,
     toggleProjectFolder,
     toggleProjectFolderShowAll,
     renderedSettledThreads,
@@ -2836,6 +2888,29 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     },
   );
 
+  const startThreadFromCheckout = useStableCallback(async (thread: EnvironmentThreadShell) => {
+    if (!checkThreadOperations([thread])) return;
+    if (isMobile) setOpenMobile(false);
+    const result = await settlePromise(() =>
+      handleNewThread(scopeProjectRef(thread.environmentId, thread.projectId), {
+        branch: thread.branch,
+        worktreePath: thread.worktreePath,
+        envMode: thread.worktreePath ? "worktree" : "local",
+        startFromOrigin: false,
+      }),
+    );
+    if (result._tag === "Failure") {
+      const error = squashAtomCommandFailure(result);
+      toastManager.add(
+        stackedThreadToast({
+          type: "error",
+          title: gt`Could not create thread`,
+          description: thrownErrorMessage(error, m) ?? gt`An error occurred.`,
+        }),
+      );
+    }
+  });
+
   const handleThreadContextMenu = useStableCallback(
     (
       threadRef: ScopedThreadRef,
@@ -2973,28 +3048,9 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                 projectId: thread.projectId,
               });
             return;
-          case "new-thread-on-branch": {
-            if (isMobile) setOpenMobile(false);
-            const result = await settlePromise(() =>
-              handleNewThread(scopeProjectRef(thread.environmentId, thread.projectId), {
-                branch: thread.branch,
-                worktreePath: thread.worktreePath,
-                envMode: thread.worktreePath ? "worktree" : "local",
-                startFromOrigin: false,
-              }),
-            );
-            if (result._tag === "Failure") {
-              const error = squashAtomCommandFailure(result);
-              toastManager.add(
-                stackedThreadToast({
-                  type: "error",
-                  title: gt`Could not create thread`,
-                  description: thrownErrorMessage(error, m) ?? gt`An error occurred.`,
-                }),
-              );
-            }
+          case "new-thread-on-branch":
+            await startThreadFromCheckout(thread);
             return;
-          }
           case "settle":
             attemptSettle(threadRef);
             return;
@@ -3714,8 +3770,8 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                     const renderThreadRow = (
                       thread: EnvironmentThreadShell,
                       section: SidebarSection,
-                      // The tree row of the project folder this row sits in.
                       folderRow?: string,
+                      nestedInWorktree = false,
                     ) => {
                       const threadKey = scopedThreadKey(
                         scopeThreadRef(thread.environmentId, thread.id),
@@ -3742,6 +3798,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                           thread={thread}
                           variant={rowVariant}
                           layout={rowLayout}
+                          nestedInWorktree={nestedInWorktree}
                           navigationParent={
                             folderRow ??
                             (section === "working" || section === "snoozed" || section === "settled"
@@ -3851,7 +3908,8 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                       if (projectFolders !== null && item.marker === "active-placeholder") {
                         for (const folder of projectFolders) {
                           const folderRow = sidebarFolderRowId(folder.group.projectKey);
-                          const showMore = !folder.collapsed && folder.hiddenThreads.length > 0;
+                          const showMore =
+                            !folder.collapsed && !folder.canShowLess && folder.revealCount > 0;
                           items.push(
                             <SidebarProjectFolderHeader
                               key={`project-folder:${folder.group.projectKey}`}
@@ -3863,8 +3921,34 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                               onContextMenu={handleProjectFolderContextMenu}
                             />,
                           );
-                          for (const thread of folder.threads) {
-                            items.push(renderThreadRow(thread, "active", folderRow));
+                          for (const worktree of folder.worktreeGroups) {
+                            const { rowId, thread, threads, collapsed, hiddenThreads } = worktree;
+                            if (rowId !== null && thread?.branch && thread.worktreePath) {
+                              items.push(
+                                <SidebarWorktreeFolderHeader
+                                  key={rowId}
+                                  rowId={rowId}
+                                  folderRow={folderRow}
+                                  environmentId={thread.environmentId}
+                                  worktreePath={thread.worktreePath}
+                                  branch={thread.branch}
+                                  collapsed={collapsed}
+                                  hiddenThreads={hiddenThreads}
+                                  onToggle={() => toggleWorktreeFolder(rowId)}
+                                  onNewThread={() => void startThreadFromCheckout(thread)}
+                                />,
+                              );
+                            }
+                            for (const thread of threads) {
+                              items.push(
+                                renderThreadRow(
+                                  thread,
+                                  "active",
+                                  rowId ?? folderRow,
+                                  rowId !== null,
+                                ),
+                              );
+                            }
                           }
                           if (showMore || folder.canShowLess) {
                             items.push(
@@ -3887,10 +3971,10 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                                   />
                                   {showMore
                                     ? gt`${plural(
-                                        { count: folder.hiddenThreads.length },
+                                        { count: folder.revealCount },
                                         {
-                                          one: part`Show ${{ count: folder.hiddenThreads.length }} more`,
-                                          other: part`Show ${{ count: folder.hiddenThreads.length }} more`,
+                                          one: part`Show ${{ count: folder.revealCount }} more`,
+                                          other: part`Show ${{ count: folder.revealCount }} more`,
                                         },
                                       )}`
                                     : gt`Show less`}

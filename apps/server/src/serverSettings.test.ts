@@ -112,6 +112,38 @@ function strictSecretReferencePaths(
 }
 
 it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings", (it) => {
+  it.effect("persists concurrent worktree renames and broadcasts a name reset", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const service = yield* ServerSettingsModule.ServerSettingsService;
+        const config = yield* ServerConfig.ServerConfig;
+        const fs = yield* FileSystem.FileSystem;
+        yield* Effect.all(
+          [
+            service.updateSettings({ sidebarWorktreeNames: { "/worktrees/first": "First" } }),
+            service.updateSettings({ sidebarWorktreeNames: { "/worktrees/second": "Second" } }),
+          ],
+          { concurrency: "unbounded" },
+        );
+        const saved = yield* decodeServerSettingsJson(
+          yield* fs.readFileString(config.settingsPath),
+        );
+        assert.deepEqual(saved.sidebarWorktreeNames, {
+          "/worktrees/first": "First",
+          "/worktrees/second": "Second",
+        });
+
+        const firstClient = yield* service.subscribeChanges;
+        const secondClient = yield* service.subscribeChanges;
+        yield* service.updateSettings({ sidebarWorktreeNames: { "/worktrees/first": null } });
+        for (const changes of [firstClient, secondClient]) {
+          const received = Option.getOrThrow(yield* Stream.runHead(changes));
+          assert.deepEqual(received.sidebarWorktreeNames, { "/worktrees/second": "Second" });
+        }
+      }),
+    ).pipe(Effect.provide(layerServerSettings())),
+  );
+
   it.effect("persists and broadcasts model preferences to other connected clients", () =>
     Effect.scoped(
       Effect.gen(function* () {
