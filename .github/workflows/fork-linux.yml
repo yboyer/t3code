@@ -85,7 +85,7 @@ jobs:
           trap 'hdiutil detach "$PWD/mount"' EXIT
           app=(mount/*.app)
           executable=$(plutil -extract CFBundleExecutable raw -o - "$app/Contents/Info.plist")
-          lipo -verify_arch arm64 "$app/Contents/MacOS/$executable"
+          lipo "$app/Contents/MacOS/$executable" -verify_arch arm64
           shasum -a 256 T3-Code-arm64.dmg > T3-Code-arm64.dmg.sha256
       - name: Attach DMG to the matching release
         env:
