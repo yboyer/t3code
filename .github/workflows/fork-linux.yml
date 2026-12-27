@@ -26,6 +26,12 @@ jobs:
           sudo apt-get install -y patchelf
           cargo build --locked --release --manifest-path native/resource-monitor/Cargo.toml
           install -D native/resource-monitor/target/release/t3-resource-monitor monitor/linux-x64/t3-resource-monitor
+      # The v0.1.18 source commit still has 0.1.17 in its package manifests.
+      - name: Set the upstream version for this fork
+        run: |
+          if [ "$(jq -r .version apps/server/package.json)" = "0.1.17" ]; then
+            node scripts/update-release-package-versions.ts 0.1.18
+          fi
       - name: Build server and web client
         run: |
           vp run --filter t3 build
