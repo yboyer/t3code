@@ -36,6 +36,15 @@ jobs:
           if [ "$(jq -r .version apps/server/package.json)" = "0.1.17" ]; then
             node scripts/update-release-package-versions.ts 0.1.18
           fi
+      - &configure_connect
+        name: Configure T3 Connect
+        run: |
+          for key in T3CODE_CLERK_PUBLISHABLE_KEY T3CODE_CLERK_JWT_TEMPLATE T3CODE_CLERK_CLI_OAUTH_CLIENT_ID T3CODE_RELAY_URL; do
+            grep -E "^${key}=[^[:space:]]+" .env.example >> .env.local || {
+              echo "::error::Missing $key in .env.example"
+              exit 1
+            }
+          done
       - name: Build server and web client
         run: |
           vp run --filter t3 build
@@ -74,6 +83,7 @@ jobs:
           save-pnpm-store: "false"
       - name: Install Apple Silicon Rust target
         run: rustup target add aarch64-apple-darwin
+      - *configure_connect
       - name: Build Apple Silicon DMG
         run: vp run dist:desktop:dmg --arch arm64 --build-version "${{ needs.publish.outputs.version }}"
       - name: Verify disk image and application architecture
