@@ -60,7 +60,7 @@ jobs:
 
   macos:
     needs: publish
-    runs-on: macos-26
+    runs-on: macos-26-intel
     timeout-minutes: 45
     permissions:
       contents: write
@@ -72,6 +72,8 @@ jobs:
         with:
           install-args: --filter=@t3tools/desktop... --filter=t3... --filter=@t3tools/web... --filter=@t3tools/scripts...
           save-pnpm-store: "false"
+      - name: Install Apple Silicon Rust target
+        run: rustup target add aarch64-apple-darwin
       - name: Build Apple Silicon DMG
         run: vp run dist:desktop:dmg --arch arm64 --build-version "${{ needs.publish.outputs.version }}"
       - name: Verify disk image and application architecture
