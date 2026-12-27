@@ -8,6 +8,8 @@ on:
 permissions:
   contents: read
 
+concurrency: fork-linux-release
+
 jobs:
   publish:
     if: github.repository == 'yboyer/t3code' && github.ref == 'refs/heads/feat/group-threads-by-worktree'
@@ -48,6 +50,6 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           gh release create "fork-${{ github.sha }}" t3-linux-x64.tar.gz SHA256SUMS \
-            --target "${{ github.sha }}" --latest=false \
+            --target "${{ github.sha }}" --latest=true \
             --title "T3 Code for Dokploy · ${{ github.sha }}" \
             --notes "Linux x64 build of yboyer/t3code at ${{ github.sha }}."
