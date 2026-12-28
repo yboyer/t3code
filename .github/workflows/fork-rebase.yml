@@ -1,0 +1,71 @@
+name: Rebase fork on stable T3 Code
+
+on:
+  schedule:
+    - cron: "17 */6 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency: fork-stable-rebase
+
+jobs:
+  rebase:
+    if: github.repository == 'yboyer/t3code' && github.ref == 'refs/heads/feat/group-threads-by-worktree'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    permissions:
+      contents: write
+      actions: write
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+      - name: Check the latest stable release
+        id: stable
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          current=$(cat .github/fork-base)
+          latest=$(gh api repos/pingdotgg/t3code/releases/latest --jq 'select(.draft == false and .prerelease == false) | .tag_name')
+          for tag in "$current" "$latest"; do
+            [[ "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || exit 1
+          done
+          echo "Fork base: $current. Latest stable: $latest."
+          if [[ "$current" != "$latest" && "$(printf '%s\n' "$current" "$latest" | sort -V | tail -1)" == "$latest" ]]; then
+            echo "tag=$latest" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Replay fork commits on the stable tag
+        if: steps.stable.outputs.tag
+        run: |
+          current=$(cat .github/fork-base)
+          latest="${{ steps.stable.outputs.tag }}"
+          git fetch --no-tags --unshallow origin "${{ github.sha }}"
+          git fetch --no-tags https://github.com/pingdotgg/t3code.git \
+            "refs/tags/$current:refs/tags/$current" "refs/tags/$latest:refs/tags/$latest"
+          git merge-base --is-ancestor "$current" HEAD
+          git merge-base --is-ancestor "$current" "$latest"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git rebase --rebase-merges --onto "$latest" "$current"
+          git merge-base --is-ancestor "$latest" HEAD
+          echo "$latest" > .github/fork-base
+          git add .github/fork-base
+          git commit -m "chore: track T3 Code $latest"
+          git diff --check "$latest" HEAD
+      - uses: ./.github/actions/setup-ci-deps
+        if: steps.stable.outputs.tag
+      - name: Check fork changes
+        if: steps.stable.outputs.tag
+        run: vp run check:changed "${{ steps.stable.outputs.tag }}" --concurrency 1
+      - name: Update the unchanged branch and start both builds
+        if: steps.stable.outputs.tag
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          git diff --exit-code HEAD
+          git -c credential.helper='!gh auth git-credential' push \
+            --force-with-lease="${{ github.ref }}:${{ github.sha }}" origin "HEAD:${{ github.ref }}"
+          # A push with GITHUB_TOKEN does not trigger the push workflow.
+          gh workflow run fork-linux.yml --ref "${{ github.ref_name }}"
